@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.backends.legacy:build"
+
+[project]
+name = "tipnfuncs"
+version = "0.0.1"
+description = "Functions developed during the writing of tipn book"
+authors = [
+    { name = "Jeff Gostick", email = "jgostick@gmail.com" }
+]
+requires-python = ">=3.8"
+dependencies = [
+    "numpy>=1.11.1",
+    "matplotlib>=1.5.1",
+    "pint",
+    "tabulate",
+    "jupyter-cache",
+]
+
+[project.urls]
+Homepage = "https://github.com/jgostick/tipnfuncs.git"
+
+[tool.setuptools.packages.find]
+where = ["."]
