@@ -1,6 +1,6 @@
 [build-system]
 requires = ["setuptools>=61", "wheel"]
-build-backend = "setuptools.backends.legacy:build"
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "tipnfuncs"
@@ -16,6 +16,9 @@ dependencies = [
     "pint",
     "tabulate",
     "jupyter-cache",
+    "ipykernel>=6.29.5",
+    "openpnm>=3.5.2",
+    "porespy>=2.4.1",
 ]
 
 [project.urls]

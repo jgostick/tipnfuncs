@@ -122,6 +122,7 @@ def plot_union(ind, color_by=None, size_by=None, ax=None, **kwargs):
     ind : ndarray
         The array of current node labels
     """
+    import matplotlib.colors as mcolors
     conns = union_to_conns(ind)
     g = nx.DiGraph()
     g.add_nodes_from(np.arange(len(ind[0, ...])))
@@ -138,23 +139,40 @@ def plot_union(ind, color_by=None, size_by=None, ax=None, **kwargs):
         s = 1000
     else:
         s = size_by
+
     options = {
         "font_size": 16,
-        "font_color": "k",
+        "font_color": 'k',
         "node_size": s,
         "node_color": c,
         "edgecolors": "black",
         "linewidths": 2,
         "width": 2,
         "arrows": False,
-        "cmap": plt.cm.turbo,
-        "vmin": -len(ind[0, ...])/10,
-        "vmax": max(c) + 0.5
+        "cmap": plt.get_cmap(kwargs.pop("cmap", "turbo")),
+        "vmin": -len(ind[0, ...]) / 10,
+        "vmax": max(c) + 0.5,
     }
+    options.update(kwargs)
+
+    cmap = plt.get_cmap(options["cmap"])
+    norm = mcolors.Normalize(vmin=options["vmin"], vmax=options["vmax"])
+    rgba = cmap(norm(c))
+    luminance = rgba[:, :3] @ [0.2126, 0.7152, 0.0722]
+    font_colors = np.where(luminance >= 0.6, "black", "white")
     if ax is None:
         _, ax = plt.subplots()
     options.update(**kwargs)
-    nx.draw(g, pos, with_labels=True, ax=ax, **options)
+    nx.draw(g, pos, with_labels=False, ax=ax, **options)
+    for color in ("black", "white"):
+        nodes = np.where(font_colors == color)[0]
+        nx.draw_networkx_labels(
+            g, pos,
+            labels={node: str(node) for node in nodes},
+            font_color=color,
+            font_size=options["font_size"],
+            ax=ax,
+        )
     return ax
 
 
@@ -207,7 +225,7 @@ def root(ind, i, compress=False):
 
 
 @njit
-def resolve(ind):
+def resolve(ind, compress=False):
     r"""
     Scans all nodes and resolves the final root node for each
 
@@ -215,6 +233,9 @@ def resolve(ind):
     ----------
     ind : ndarray
         The array of current node labels
+    compress : boolean
+        If `True` this will take the opportunity to compress the tree as it
+        performs the search for the root of `i`.
 
     Returns
     -------
@@ -223,7 +244,7 @@ def resolve(ind):
     """
     i = 0
     while i < len(ind[0, :]):
-        j = root(ind, i)
+        j = root(ind, i, compress=compress)
         if j > i:
             ind[0, i] = i
             ind[0, j] = i

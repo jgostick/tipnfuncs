@@ -98,7 +98,7 @@ def check_flow_development(
     q_cv_max=0.02,
     min_eval_points=4,
 ):
-    """Check whether lead regions appear sufficiently developed.
+    r"""Check whether lead regions appear sufficiently developed.
 
     This helper evaluates whether the padded inlet/outlet lead regions behave
     like developed flow zones. It combines profile-shape indicators
@@ -344,8 +344,13 @@ def solve_hydraulic_conductance(
     pressure_r2_min=0.995,
     q_cv_max=0.02,
 ):
-    """
-    Solve flow on a padded conduit image and estimate hydraulic conductance.
+    r"""Solve flow on a padded conduit image and estimate hydraulic conductance.
+
+    Two conductance estimates are returned. ``g_lbm_si`` is the conductance
+    measured directly from the LBM solution and is normally the main result to
+    use. ``g_model_si`` is an independent, geometry-based estimate used to
+    assess the viscous-plus-acceleration model. The corresponding ``*_lu``
+    values are the same quantities in internal lattice units.
 
     Parameters
     ----------
@@ -363,13 +368,12 @@ def solve_hydraulic_conductance(
         Passed to solve_flow.
     mu : float, default=1e-3
         Dynamic viscosity [Pa.s] used for LU->SI conductance conversion.
-    rho_si : float or None, default=None
+    rho : float or None, default=997
         Fluid density in SI units [kg/m^3]. If provided, the output also includes
-        ``nu_si = mu / rho_si``.
+        ``nu_si = mu / rho``.
 
-        Notes:
-        - This argument is used for SI property reporting only.
-        - It does not alter the LBM density field solved internally.
+        This argument is used for SI property reporting only. It does not alter
+        the LBM density field or the conductance conversion.
     Istar : float or {None, "auto"}, default=None
         Specific polar moment of inertia corresponding to the cross-sectional shape
         of the conduit.
@@ -391,11 +395,35 @@ def solve_hydraulic_conductance(
     q_cv_max : float, default=0.02
         Maximum acceptable coefficient of variation of per-slice flow in each lead.
 
+    Notes
+    -----
+    The direct LBM estimate is
+
+    ``g_lbm_lu = Q_lu / dP_edge_lu``,
+
+    where ``Q_lu`` is averaged over the original conduit and
+    ``dP_edge_lu`` is obtained from pressure averages near its two ends. The
+    lead-region pressure fits and ``dP_fit_lu`` are diagnostics; they are not
+    used to calculate ``g_lbm_lu``.
+
+    The model estimate is
+
+    ``g_model_lu = 1 / (R_visc_lu + R_acc_lu)``.
+
+    Thus, compare ``g_lbm_si`` with ``g_model_si`` to test the model. Use
+    ``R_visc_si`` and ``R_acc_si`` to see how much of the modeled resistance is
+    attributed to viscous dissipation and acceleration, respectively.
+
+    SI conductance is obtained from lattice conductance using
+    ``g_si = g_lu * flow_result.nu * voxel_size**3 / mu``. Conductance has SI
+    units of m^3/(Pa s), and resistance has reciprocal units of Pa s/m^3.
+
     Returns
     -------
     dict
-        Full solution bundle containing the solver output, conductance values,
-        pressure/flow diagnostics, and development-quality checks.
+        Full solution bundle. The main result is ``g_lbm_si``; the remaining
+        values provide the model comparison, lattice-unit results, and
+        diagnostics. Every returned key is described below.
 
         +------------------+-----------------------------------------------+
         | Key              | Description                                   |
@@ -434,19 +462,21 @@ def solve_hydraulic_conductance(
         |                  | ``[slope, intercept]`` or ``None``.           |
         +------------------+-----------------------------------------------+
         | ``dP_fit_lu``    | Pressure drop from inlet/outlet linear fits   |
-        |                  | at conduit boundaries (lattice units).        |
+        |                  | at conduit boundaries (lattice units). This   |
+        |                  | is diagnostic and is not used in conductance. |
         +------------------+-----------------------------------------------+
         | ``dP_edge_lu``   | Pressure drop from edge-window averaging      |
-        |                  | near conduit ends (lattice units).            |
+        |                  | near conduit ends (lattice units); this is    |
+        |                  | the pressure drop used for ``g_lbm_lu``.      |
         +------------------+-----------------------------------------------+
         | ``Q_lu``         | Mean volumetric flow rate over conduit        |
         |                  | slices (lattice units).                       |
         +------------------+-----------------------------------------------+
         | ``R_lbm_lu``     | Resistance from direct simulation             |
-        |                  | observables, $R = \Delta P_{edge}/Q$.         |
+        |                  | observables, ``dP_edge_lu / Q_lu``.           |
         +------------------+-----------------------------------------------+
         | ``g_lbm_lu``     | Conductance from direct simulation            |
-        |                  | observables, $g = 1/R_{lbm}$.                 |
+        |                  | observables, ``Q_lu / dP_edge_lu``.           |
         +------------------+-----------------------------------------------+
         | ``R_visc_lu``    | Viscous resistance contribution from          |
         |                  | numerical area-based integration.             |
@@ -455,10 +485,10 @@ def solve_hydraulic_conductance(
         |                  | inlet/outlet area and alpha terms.            |
         +------------------+-----------------------------------------------+
         | ``R_total_lu``   | Total model resistance,                       |
-        |                  | $R_{visc} + R_{acc}$.                         |
+        |                  | ``R_visc_lu + R_acc_lu``.                     |
         +------------------+-----------------------------------------------+
         | ``g_model_lu``   | Model-derived conductance,                    |
-        |                  | $g = 1/R_{total}$.                            |
+        |                  | ``1 / R_total_lu``.                           |
         +------------------+-----------------------------------------------+
         | ``g_lbm_si``     | Direct-observable conductance converted       |
         |                  | to SI units ($\mathrm{m^3/(Pa\cdot s)}$).     |
@@ -495,15 +525,18 @@ def solve_hydraulic_conductance(
         |                  | direction (voxel-count units).                |
         +------------------+-----------------------------------------------+
         | ``I_slice``      | Per-slice voxel-based polar moment of pore    |
-        |                  | area about slice centroid (voxel units).      |
+        |                  | area about slice centroid (voxel^4).          |
         +------------------+-----------------------------------------------+
         | ``Istar_slice``  | Per-slice normalized polar moment             |
-        |                  | ``I / A^2`` (dimensionless).                  |
+        |                  | ``I / A^2`` measured from the image           |
+        |                  | (dimensionless), even when a user value is    |
+        |                  | supplied for the model.                       |
         +------------------+-----------------------------------------------+
         | ``istar_source`` | ``"user"`` when ``Istar`` is supplied,        |
         |                  | ``"image"`` when computed from voxels.        |
         +------------------+-----------------------------------------------+
-        | ``istar_mean``   | Mean ``Istar`` over conduit slices.           |
+        | ``istar_mean``   | Mean ``Istar`` actually used by the model:    |
+        |                  | image-derived or user-supplied.               |
         +------------------+-----------------------------------------------+
         | ``p_slice``      | Per-slice mean pressure values over pore      |
         |                  | voxels (lattice units).                       |
@@ -512,7 +545,8 @@ def solve_hydraulic_conductance(
         |                  | voxels (lattice units).                       |
         +------------------+-----------------------------------------------+
         | ``development``  | Output dict from ``check_flow_development``   |
-        |                  | with detailed pass/fail diagnostics.          |
+        |                  | with detailed pass/fail diagnostics. A failed |
+        |                  | check does not suppress the other outputs.    |
         +------------------+-----------------------------------------------+
         | ``development_ok``| Convenience boolean equal to                 |
         |                  | ``development['ok']``.                        |
@@ -539,9 +573,9 @@ def solve_hydraulic_conductance(
         try:
             rho_si_out = float(rho)
         except (TypeError, ValueError) as exc:
-            raise ValueError("rho_si must be a finite positive float or None.") from exc
+            raise ValueError("rho must be a finite positive float or None.") from exc
         if not np.isfinite(rho_si_out) or rho_si_out <= 0.0:
-            raise ValueError("rho_si must be a finite positive float or None.")
+            raise ValueError("rho must be a finite positive float or None.")
         nu_si = mu / rho_si_out
 
     axis = axis_map[direction]

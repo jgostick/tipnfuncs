@@ -1,6 +1,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patheffects as pe
+from matplotlib.patches import Circle, Polygon, Rectangle, Wedge
 from openpnm.visualization import plot_coordinates, plot_connections
 
 
@@ -13,7 +14,167 @@ __all__ = [
     'label_pores',
     'label_throats',
     'annotate_heatmap',
+    'draw_conduit',
 ]
+
+
+def draw_conduit(
+    pore_centers,
+    pore_radii,
+    throat_length,
+    throat_height,
+    pore_shapes=("trapezoid", "trapezoid"),
+    *,
+    ax=None,
+    colors=(" #a8d18d", "#9dc3e6", "#f4b183"),
+    show_annotations=True,
+):
+    """
+    Plot two pores joined by a rectangular throat.
+
+    Parameters
+    ----------
+    pore_centers : ((x1, y1), (x2, y2))
+        Centres of the two pore circles. They must be horizontally aligned.
+        The throat runs from the first centre to the second centre.
+    pore_radii : (r1, r2)
+        Radii of the dashed pore circles and outward extent of each overlay.
+    throat_length : float
+        Length of the throat. Must equal x2 - x1.
+    throat_height : float
+        Full height of the rectangular throat.
+    pore_shapes : (str, str)
+        Shape drawn outside the throat for the left and right pores:
+        "semicircle", "trapezoid", or "square".
+    ax : matplotlib.axes.Axes, optional
+        Existing axes to draw into; a new figure and axes are made otherwise.
+    colors : (str, str, str)
+        Colours for left pore, throat, and right pore.
+    show_annotations : bool
+        Whether to show dimension arrows and labels.
+
+    Returns
+    -------
+    fig, ax
+    """
+    (x1, y1), (x2, y2) = pore_centers
+    r1, r2 = pore_radii
+    left_shape, right_shape = pore_shapes
+
+    if not np.isclose(y1, y2):
+        raise ValueError("Pore centres must have the same y-coordinate.")
+
+    if not np.isclose(x2 - x1, throat_length):
+        raise ValueError(
+            "For this diagram, throat_length must equal pore_centers[1][0] "
+            "- pore_centers[0][0]."
+        )
+
+    valid_shapes = {"semicircle", "trapezoid", "square"}
+    if left_shape not in valid_shapes or right_shape not in valid_shapes:
+        raise ValueError(f"pore_shapes must use one of: {sorted(valid_shapes)}")
+
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(10, 4))
+    else:
+        fig = ax.figure
+
+    pore_left_color, throat_color, pore_right_color = colors
+    cy = y1
+    half_h = throat_height / 2
+
+    # Dashed reference circles
+    for (x, y), radius in zip(pore_centers, pore_radii):
+        ax.add_patch(
+            Circle(
+                (x, y), radius,
+                fill=False, edgecolor="0.35",
+                linewidth=1.8, linestyle=(0, (4, 3)), alpha=0.55, zorder=1
+            )
+        )
+
+    def add_pore_shape(x, y, radius, side, shape, color):
+        """Draw a pore overlay extending outward from a throat end."""
+        direction = -1 if side == "left" else 1
+
+        if shape == "trapezoid":
+            points = [
+                (x, y - half_h),
+                (x + direction * radius, y - radius),
+                (x + direction * radius, y + radius),
+                (x, y + half_h),
+            ]
+            patch = Polygon(points, closed=True, facecolor=color,
+                            edgecolor="black", linewidth=2.2)
+
+        elif shape == "square":
+            # A square-like pore body, centred on the pore centre.
+            points = [
+                (x, y - radius),
+                (x + direction * radius, y - radius),
+                (x + direction * radius, y + radius),
+                (x, y + radius),
+            ]
+            patch = Polygon(points, closed=True, facecolor=color,
+                            edgecolor="black", linewidth=2.2)
+
+        else:  # semicircle
+            # Flat side lies at the throat end; curved side points outward.
+            angles = (90, 270) if side == "left" else (-90, 90)
+            patch = Wedge(
+                (x, y), radius, *angles,
+                facecolor=color, edgecolor="black", linewidth=2.2
+            )
+
+        ax.add_patch(patch)
+
+    add_pore_shape(x1, y1, r1, "left", left_shape, pore_left_color)
+    add_pore_shape(x2, y2, r2, "right", right_shape, pore_right_color)
+
+    # Throat, plotted last so it cleanly overlays the pore overlays.
+    ax.add_patch(
+        Rectangle(
+            (x1, cy - half_h), throat_length, throat_height,
+            facecolor=throat_color, edgecolor="black", linewidth=2.2, zorder=3
+        )
+    )
+
+    if show_annotations:
+        arrow = dict(
+            arrowstyle="<->", color="black", lw=2,
+            shrinkA=0, shrinkB=0, mutation_scale=18
+        )
+        label_y = cy - 0.18 * max(r1, r2, throat_height)
+
+        # Pore lengths (from outer extent to the throat face)
+        ax.annotate("", (x1 - r1, cy), (x1, cy), arrowprops=arrow)
+        ax.text(x1 - r1 / 2, label_y, r"$L_{p,1}$",
+                ha="center", va="top", fontsize=18)
+
+        ax.annotate("", (x1, cy), (x2, cy), arrowprops=arrow)
+        ax.text((x1 + x2) / 2, label_y, r"$L_t$",
+                ha="center", va="top", fontsize=18)
+
+        ax.annotate("", (x2, cy), (x2 + r2, cy), arrowprops=arrow)
+        ax.text(x2 + r2 / 2, label_y, r"$L_{p,2}$",
+                ha="center", va="top", fontsize=18)
+
+        # Throat radius / half-height
+        ax.annotate("", (x1 + throat_length / 2, cy),
+                    (x1 + throat_length / 2, cy + half_h),
+                    arrowprops=arrow)
+        ax.text(x1 + throat_length / 2 - 0.06 * throat_length,
+                cy + half_h / 2, r"$r_t$",
+                ha="right", va="center", fontsize=18)
+
+    margin = 0.25 * max(r1, r2, throat_height)
+    ax.set_xlim(x1 - r1 - margin, x2 + r2 + margin)
+    ax.set_ylim(cy - max(r1, r2, throat_height) - margin,
+                cy + max(r1, r2, throat_height) + margin)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+    return fig, ax
 
 
 def get_end_points_as_coords(network):

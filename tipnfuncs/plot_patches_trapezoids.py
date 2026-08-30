@@ -1,7 +1,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle, Polygon
-from openpnm.models.geometry.throat_endpoints import cubes_and_cuboids
+from openpnm.models.geometry.throat_endpoints import spheres_and_cylinders
 from openpnm.models.geometry.throat_vector import pore_to_pore
 
 
@@ -35,7 +35,7 @@ def plot_square_trapezoid_patches(network, cmap=None, prop='diameter', show_ends
         ))
 
     # Throat trapezoids
-    end_points = cubes_and_cuboids(network=network)
+    end_points = spheres_and_cylinders(network=network)
     new_coords = np.hstack(list(end_points.values())).reshape(network.Nt, 2, 3)
     vecs = pore_to_pore(network)
 

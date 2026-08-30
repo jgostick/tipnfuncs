@@ -18,7 +18,98 @@ __all__ = [
     'A_to_md',
     'biblify',
     'df_to_image_matplotlib',
+    'molar_flow',
 ]
+
+def molar_flow(
+    im_conc, 
+    im, 
+    axis, 
+    voxel_size=1.0, 
+    diffusivity=1.0,
+    plane=None, 
+    return_profile=False,
+):
+    """
+    Compute diffusive molar flow through a voxel domain.
+
+    Parameters
+    ----------
+    im_conc : ndarray
+        Concentration field [mol / length**3].
+    void : ndarray of bool
+        True for void voxels; must have the same shape as `im_conc`.
+    axis : int
+        NumPy axis normal to the transport direction.  For a 2D image,
+        axis=1 is left-to-right and axis=0 is bottom-to-top / top-to-bottom
+        depending on how the image is displayed.
+    voxel_size : float or sequence of float
+        Voxel spacing along each array axis.
+    diffusivity : float or ndarray
+        Diffusivity in the void phase [length**2 / time].  A scalar is
+        uniform; an image must have the same shape as `im_conc`.
+    plane : int, optional
+        Use the cross-section between `plane` and `plane + 1`. By default,
+        average the flow over every internal cross-section.
+    return_profile : bool
+        If True, also return the flow across each internal cross-section.
+
+    Returns
+    -------
+    flow : float
+        Molar flow rate [mol / time].
+    profile : ndarray, optional
+        Signed flow rate at each internal cross-section.
+    """
+    c = np.asarray(im_conc, dtype=float)
+
+    if c.shape != im.shape:
+        raise ValueError("im_conc and void must have identical shapes")
+    if not -c.ndim <= axis < c.ndim:
+        raise ValueError(f"axis must be between {-c.ndim} and {c.ndim - 1}")
+    axis %= c.ndim
+
+    spacing = np.asarray(voxel_size, dtype=float)
+    if spacing.ndim == 0:
+        spacing = np.full(c.ndim, spacing)
+    if spacing.shape != (c.ndim,) or np.any(spacing <= 0):
+        raise ValueError("voxel_size must be positive and have one value per axis")
+
+    D = np.asarray(diffusivity, dtype=float)
+    if D.ndim == 0:
+        D = np.full(c.shape, D)
+    if D.shape != c.shape:
+        raise ValueError("diffusivity must be a scalar or match im_conc.shape")
+    if np.any(D[im] < 0):
+        raise ValueError("diffusivity must be non-negative in the void phase")
+
+    # Two arrays of adjacent voxels along the transport direction
+    left = [slice(None)] * c.ndim
+    right = [slice(None)] * c.ndim
+    left[axis] = slice(None, -1)
+    right[axis] = slice(1, None)
+    left, right = tuple(left), tuple(right)
+
+    # Only faces connecting two void voxels carry flux
+    connected = im[left] & im[right]
+
+    # Harmonic mean is the appropriate diffusivity on a voxel face
+    D1, D2 = D[left], D[right]
+    Dface = np.divide(
+        2 * D1 * D2, D1 + D2,
+        out=np.zeros_like(D1),
+        where=(D1 + D2) > 0,
+    )
+
+    face_area = np.prod(np.delete(spacing, axis))
+    face_rate = -Dface * (c[right] - c[left]) / spacing[axis] * face_area
+
+    # One total molar rate per internal plane
+    transverse_axes = tuple(i for i in range(c.ndim) if i != axis)
+    profile = np.where(connected, face_rate, 0.0).sum(axis=transverse_axes)
+
+    flow = profile.mean() if plane is None else profile[plane]
+    return (flow, profile) if return_profile else flow
 
 
 def conduit_builder(Rp1, Rp2, Rt, Lp1=None, Lp2=None, P1_shape='sphere', P2_shape='sphere', T_shape='cylinder'):
